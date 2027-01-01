@@ -28,17 +28,13 @@ export default function OSShell() {
     document.documentElement.style.setProperty('--glass-opacity', String(glassOpacity / 100));
   }, [glassOpacity]);
 
-  // Also apply on initial mount
+  // On <html> so menus, which render in a portal outside <main>, are themed too
   useEffect(() => {
-    const saved = useDesktopStore.getState().glassOpacity;
-    document.documentElement.style.setProperty('--glass-opacity', String(saved / 100));
-  }, []);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
 
   return (
-    <main className={cn(
-      "relative h-screen w-screen overflow-hidden select-none",
-      theme === "dark" ? "dark" : ""
-    )}>
+    <main className="relative h-dvh w-full overflow-hidden select-none">
       <ContextMenu>
         <ContextMenuTrigger className="absolute inset-0 z-0">
           <Wallpaper />
@@ -53,13 +49,7 @@ export default function OSShell() {
             <LayoutGrid size={16} />
             Auto Arrange Icons
           </ContextMenuItem>
-          <ContextMenuItem className="gap-2 opacity-40 cursor-not-allowed" disabled>
-            Sort By
-          </ContextMenuItem>
-          <ContextMenuItem className="gap-2 opacity-40 cursor-not-allowed" disabled>
-            Refresh
-          </ContextMenuItem>
-          <ContextMenuSeparator className="os-separator" />
+          <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
           <ContextMenuItem
             className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white"
             onClick={() => openWindow("settings", "Settings")}
@@ -74,13 +64,13 @@ export default function OSShell() {
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
             Toggle Theme
           </ContextMenuItem>
-          <ContextMenuSeparator className="os-separator" />
+          <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
           <ContextMenuItem
             className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white"
             onClick={() => openWindow("about", "About Me")}
           >
             <Info size={16} />
-            Properties
+            About Me
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>

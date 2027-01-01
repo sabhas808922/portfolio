@@ -1,11 +1,12 @@
-import { NextRequest } from 'next/server';
 import { portfolioConfig } from '@/config/portfolio';
 
 const GH_BASE = 'https://api.github.com';
 
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const username = searchParams.get('username') ?? portfolioConfig.codingProfiles.github.username;
+type Repo = { stargazers_count?: number; language?: string | null };
+
+export async function GET() {
+  // Fixed username only: this route may carry GITHUB_TOKEN, so it must not proxy arbitrary paths
+  const username = encodeURIComponent(portfolioConfig.codingProfiles.github.username);
 
   const headers: Record<string, string> = {
     'Accept': 'application/vnd.github+json',
@@ -23,17 +24,19 @@ export async function GET(request: NextRequest) {
       fetch(`${GH_BASE}/users/${username}/repos?per_page=100&sort=updated`, { headers, next: { revalidate: 3600 } }),
     ]);
 
-    if (!userRes.ok) throw new Error(`GitHub API responded with ${userRes.status}`);
+    if (!userRes.ok || !reposRes.ok) {
+      throw new Error(`GitHub API responded with ${userRes.status}/${reposRes.status}`);
+    }
 
     const user  = await userRes.json();
-    const repos: any[] = reposRes.ok ? await reposRes.json() : [];
+    const repos: Repo[] = await reposRes.json();
 
     // Aggregate stars across all repos
-    const totalStars = repos.reduce((sum: number, r: any) => sum + (r.stargazers_count ?? 0), 0);
+    const totalStars = repos.reduce((sum, r) => sum + (r.stargazers_count ?? 0), 0);
 
     // Top languages from repos (by count)
     const langMap: Record<string, number> = {};
-    repos.forEach((r: any) => {
+    repos.forEach((r) => {
       if (r.language) langMap[r.language] = (langMap[r.language] ?? 0) + 1;
     });
     const topLanguages = Object.entries(langMap)
@@ -58,9 +61,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (err) {
     console.error('[GitHub API]', err);
-    return Response.json(
-      { ...portfolioConfig.codingProfiles.github.fallback, fallbackUsed: true },
-      { status: 200 }
-    );
+    return Response.json({ error: 'GitHub stats are unavailable.' }, { status: 502 });
   }
 }

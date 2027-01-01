@@ -9,19 +9,18 @@ import {
   GitBranch, Globe, CheckCircle2,
   ChevronRight, MapPin, Calendar,
 } from "lucide-react";
-import { portfolioConfig } from "@/config/portfolio";
+import { portfolioConfig, isRealLink } from "@/config/portfolio";
+import { downloadResume, resumeExists } from "@/lib/resume";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Tab = "pdf" | "summary" | "timeline";
 
 // ── PDF status check ──────────────────────────────────────────────────────────
-function usePdfExists(url: string) {
+function usePdfExists() {
   const [status, setStatus] = useState<"loading" | "ok" | "missing">("loading");
   useEffect(() => {
-    fetch(url, { method: "HEAD" })
-      .then((r) => setStatus(r.ok ? "ok" : "missing"))
-      .catch(() => setStatus("missing"));
-  }, [url]);
+    resumeExists().then((ok) => setStatus(ok ? "ok" : "missing"));
+  }, []);
   return status;
 }
 
@@ -74,21 +73,14 @@ function PdfView({ url, pdfStatus }: { url: string; pdfStatus: "loading" | "ok" 
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-6 px-8 text-center">
         <div className="w-16 h-16 rounded-2xl flex items-center justify-center" style={{ background: "rgba(251,191,36,0.1)", border: "1px solid rgba(251,191,36,0.2)" }}>
-          <CheckCircle2 size={32} style={{ color: "#fbbf24" }} />
+          <FileText size={32} style={{ color: "#fbbf24" }} />
         </div>
         <div>
-          <h3 className="text-lg font-bold text-white mb-2">No resume file found</h3>
-          <p className="text-white/50 text-sm leading-relaxed max-w-sm">
-            Drop your <code className="px-1 py-0.5 rounded text-xs font-mono bg-white/10 text-white/80">resume.pdf</code> into the{" "}
-            <code className="px-1 py-0.5 rounded text-xs font-mono bg-white/10 text-white/80">public/</code> folder, then refresh.
+          <h3 className="text-lg font-bold text-white mb-2">The PDF isn&apos;t available right now</h3>
+          <p className="text-white/60 text-sm leading-relaxed max-w-sm">
+            The Quick Summary and Timeline tabs cover the same ground.
           </p>
         </div>
-        <div className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs text-white/40 font-mono" style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
-          portfolio/<span className="text-indigo-400">public</span>/resume.pdf
-        </div>
-        <p className="text-white/30 text-xs">
-          Use the <span className="text-white/60">Quick Summary</span> and <span className="text-white/60">Timeline</span> tabs in the meantime.
-        </p>
       </div>
     );
   }
@@ -241,9 +233,11 @@ function QuickSummary() {
                   ))}
                 </div>
               </div>
-              <a href={proj.link} target="_blank" rel="noopener noreferrer" className="ml-3 mt-0.5 text-white/30 hover:text-indigo-400 transition-colors">
+              {isRealLink(proj.link) && (
+                <a href={proj.link} target="_blank" rel="noopener noreferrer" className="ml-3 mt-0.5 text-white/30 hover:text-indigo-400 transition-colors">
                 <ExternalLink size={13} />
               </a>
+              )}
             </div>
           ))}
         </div>
@@ -258,7 +252,7 @@ type TimelineEntry = {
   type: "education" | "experience" | "project";
   title: string;
   subtitle: string;
-  period: string;
+  period?: string;
   location?: string;
   description: string;
   tech?: string[];
@@ -297,7 +291,6 @@ function TimelineView() {
       type: "project" as const,
       title: p.title,
       subtitle: "Personal Project",
-      period: "2024",
       description: p.description,
       tech: p.tech,
       color: "#f59e0b",
@@ -357,9 +350,11 @@ function TimelineView() {
                     <p className="text-xs font-medium mt-0.5" style={{ color: entry.color }}>{entry.subtitle}</p>
                   </div>
                   <div className="ml-3 text-right shrink-0">
-                    <div className="flex items-center gap-1 text-[10px] text-white/40 justify-end">
+                    {entry.period && (
+                      <div className="flex items-center gap-1 text-[10px] text-white/40 justify-end">
                       <Calendar size={9} />{entry.period}
                     </div>
+                    )}
                     {entry.location && (
                       <div className="flex items-center gap-1 text-[10px] text-white/30 mt-0.5 justify-end">
                         <MapPin size={9} />{entry.location}
@@ -395,11 +390,13 @@ function TimelineView() {
 
 // ── Main ResumeApp ─────────────────────────────────────────────────────────────
 export default function ResumeApp() {
-  const [tab, setTab] = useState<Tab>("pdf");
+  const [tab, setTab] = useState<Tab | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const resumeUrl = portfolioConfig.resumeUrl;
-  const pdfStatus = usePdfExists(resumeUrl);
+  const pdfStatus = usePdfExists();
+  // Until the visitor picks a tab, show the PDF, or the summary if there is no PDF
+  const activeTab: Tab = tab ?? (pdfStatus === "missing" ? "summary" : "pdf");
 
   // Listen for native fullscreen changes (e.g. user presses Esc)
   useEffect(() => {
@@ -416,13 +413,6 @@ export default function ResumeApp() {
       containerRef.current.requestFullscreen().catch(() => {});
     }
   }, []);
-
-  const handleDownload = useCallback(() => {
-    const a = document.createElement("a");
-    a.href = resumeUrl;
-    a.download = `${portfolioConfig.name.replace(/\s+/g, "_")}_Resume.pdf`;
-    a.click();
-  }, [resumeUrl]);
 
   const handlePrint = useCallback(() => {
     const w = window.open(resumeUrl, "_blank");
@@ -443,18 +433,18 @@ export default function ResumeApp() {
     >
       {/* ── Header ── */}
       <div
-        className="shrink-0 flex items-center justify-between px-5 py-3 gap-4"
+        className="shrink-0 flex items-center justify-between flex-wrap px-5 py-3 gap-3"
         style={{ borderBottom: "1px solid rgba(255,255,255,0.07)", background: "rgba(255,255,255,0.02)" }}
       >
         {/* Tabs */}
-        <div className="flex gap-1 p-1 rounded-xl" style={{ background: "rgba(255,255,255,0.05)" }}>
+        <div className="flex flex-wrap gap-1 p-1 rounded-xl" style={{ background: "rgba(255,255,255,0.05)" }}>
           {tabs.map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200"
               style={
-                tab === t.id
+                activeTab === t.id
                   ? { background: "rgba(99,102,241,0.3)", color: "#a5b4fc" }
                   : { color: "rgba(255,255,255,0.35)" }
               }
@@ -468,7 +458,7 @@ export default function ResumeApp() {
         {/* Action buttons */}
         <ActionBar
           isFullscreen={isFullscreen}
-          onDownload={handleDownload}
+          onDownload={downloadResume}
           onPrint={handlePrint}
           onFullscreen={handleFullscreen}
           pdfOk={pdfStatus === "ok"}
@@ -478,14 +468,14 @@ export default function ResumeApp() {
       {/* ── Content ── */}
       <AnimatePresence mode="wait">
         <motion.div
-          key={tab}
+          key={activeTab}
           className="flex flex-col flex-1 overflow-hidden"
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.18 }}
         >
-          {tab === "pdf" && (
+          {activeTab === "pdf" && (
             <div className="flex flex-col flex-1 overflow-hidden p-4 gap-3">
               {/* PDF status badge */}
               {pdfStatus === "ok" && (
@@ -502,8 +492,8 @@ export default function ResumeApp() {
               <PdfView url={resumeUrl} pdfStatus={pdfStatus} />
             </div>
           )}
-          {tab === "summary" && <QuickSummary />}
-          {tab === "timeline" && <TimelineView />}
+          {activeTab === "summary" && <QuickSummary />}
+          {activeTab === "timeline" && <TimelineView />}
         </motion.div>
       </AnimatePresence>
     </div>

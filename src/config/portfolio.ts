@@ -68,22 +68,20 @@ export const portfolioConfig = {
 
   // ── Coding & Social Profiles ──────────────────────────────────────────────
   // Live stats (LeetCode, Codeforces, GitHub) are fetched at runtime via API routes.
+  // If a fetch fails the UI says so; there are deliberately no made-up fallback numbers.
   // Static stats (CodeChef, GFG, HackerRank, AtCoder) — update the numbers below to keep them accurate.
   codingProfiles: {
     leetcode: {
       username: "parsec_01",
       profileUrl: "https://leetcode.com/u/parsec_01/",
-      fallback: { solved: 450, easy: 180, medium: 220, hard: 50, rank: 85000, acceptance: 62 },
     },
     codeforces: {
       handle: "sharmaabhas.0803",
       profileUrl: "https://codeforces.com/profile/sharmaabhas.0803",
-      fallback: { rating: 1647, maxRating: 1750, rank: "Expert", contests: 42 },
     },
     github: {
       username: "sabhas808922",
       profileUrl: "https://github.com/sabhas808922",
-      fallback: { repos: 30, followers: 120, following: 60, stars: 85 },
     },
     codechef: {
       handle: "parsec01",
@@ -113,12 +111,14 @@ export const portfolioConfig = {
       username: "abhas",
       profileUrl: "https://atcoder.jp/users/abhas",
       rating: 912,
-      rank: "Brown",
       contests: 18,
     },
   },
 
 };
+
+/** Placeholder links ("#" or empty) should not be rendered */
+export const isRealLink = (url?: string): url is string => !!url && url !== "#";
 
 export const desktopIcons = [
   { id: "about",    name: "About Me",    appId: "about",    icon: "user" },

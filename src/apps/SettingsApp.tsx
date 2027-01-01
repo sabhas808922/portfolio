@@ -44,7 +44,7 @@ export default function SettingsApp() {
   } = useDesktopStore();
 
   return (
-    <div className="h-full flex flex-col p-8 text-slate-900 dark:text-slate-100 max-w-4xl mx-auto custom-scrollbar overflow-auto">
+    <div className="h-full p-8 text-slate-900 dark:text-slate-100 max-w-4xl mx-auto custom-scrollbar overflow-auto">
       <h1 className="text-3xl font-bold mb-2 text-slate-900 dark:text-white">System Settings</h1>
       <p className="text-slate-500 dark:text-slate-400 text-sm mb-10">Customize your AbhasOS experience</p>
 
@@ -89,7 +89,7 @@ export default function SettingsApp() {
             <Layers size={13} />
             Window Material
           </h2>
-          <div className="grid grid-cols-3 gap-3 mb-5">
+          <div className="grid grid-cols-1 @md:grid-cols-3 gap-3 mb-5">
             {glassModes.map((mode) => (
               <button
                 key={mode.id}
@@ -120,11 +120,12 @@ export default function SettingsApp() {
           {glassMode !== 'solid' && (
             <div className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white/40 dark:bg-white/5 space-y-4">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-800 dark:text-slate-100">Transparency</span>
+                <span className="text-sm font-medium text-slate-800 dark:text-slate-100">Opacity</span>
                 <span className="text-sm font-mono text-slate-500 dark:text-slate-400 tabular-nums w-10 text-right">{glassOpacity}%</span>
               </div>
               <input
                 type="range"
+                aria-label="Window opacity"
                 min={5}
                 max={70}
                 step={1}
@@ -147,10 +148,11 @@ export default function SettingsApp() {
             <Monitor size={13} />
             Wallpaper
           </h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-4">
             {wallpapers.map((wp) => (
               <button
                 key={wp.id}
+                aria-label={`Use ${wp.id} wallpaper`}
                 onClick={() => setWallpaper(wp.url)}
                 className={cn(
                   "aspect-video rounded-xl overflow-hidden border-2 transition-all",
@@ -159,7 +161,7 @@ export default function SettingsApp() {
                     : "border-transparent hover:scale-105"
                 )}
               >
-                <img src={wp.url} alt={wp.id} className="w-full h-full object-cover" />
+                <img src={wp.url} alt="" className="w-full h-full object-cover" />
               </button>
             ))}
           </div>

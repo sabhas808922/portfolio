@@ -11,8 +11,9 @@ export default function TerminalApp() {
   ]);
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const commands: Record<string, () => string | string[]> = {
+  const commands: Record<string, () => string | string[] | null> = {
     help: () => [
       "Available commands:",
       "  about    - Learn more about me",
@@ -28,7 +29,7 @@ export default function TerminalApp() {
     contact: () => `Email: ${portfolioConfig.email}\nGitHub: ${portfolioConfig.socials.github}`,
     clear: () => {
       setHistory([]);
-      return "";
+      return null; // nothing to print, not even the prompt line
     },
   };
 
@@ -37,7 +38,10 @@ export default function TerminalApp() {
     if (!input.trim()) return;
 
     const cmd = input.trim().toLowerCase();
-    const result = commands[cmd] ? commands[cmd]() : `Command not found: ${cmd}`;
+    // hasOwn: otherwise inherited names like "constructor" count as commands
+    const result = Object.hasOwn(commands, cmd) ? commands[cmd]() : `Command not found: ${cmd}`;
+    setInput("");
+    if (result === null) return;
 
     setHistory((prev) => [
       ...prev,
@@ -45,7 +49,6 @@ export default function TerminalApp() {
       ...(Array.isArray(result) ? result : [result]),
       ""
     ]);
-    setInput("");
   };
 
   useEffect(() => {
@@ -57,7 +60,10 @@ export default function TerminalApp() {
   return (
     <div 
       className="flex flex-col h-full bg-black/80 font-mono text-green-400 p-4 text-sm"
-      onClick={() => document.getElementById("terminal-input")?.focus()}
+      onClick={() => {
+        // Don't steal focus while the visitor is selecting output to copy
+        if (!window.getSelection()?.toString()) inputRef.current?.focus();
+      }}
     >
       <div ref={scrollRef} className="flex-1 overflow-auto whitespace-pre-wrap mb-2 custom-scrollbar">
         {history.map((line, i) => (
@@ -69,9 +75,10 @@ export default function TerminalApp() {
       <form onSubmit={handleCommand} className="flex gap-2">
         <span className="text-blue-400 whitespace-nowrap">abhas@os:~$</span>
         <input
-          id="terminal-input"
+          ref={inputRef}
+          aria-label="Terminal input"
           autoFocus
-          className="bg-transparent border-none outline-none flex-1 text-green-400"
+          className="bg-transparent border-none outline-none flex-1 min-w-0 text-green-400"
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />

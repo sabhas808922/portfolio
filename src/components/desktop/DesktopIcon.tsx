@@ -2,7 +2,9 @@
 
 import { useRef } from "react";
 import { motion, useMotionValue, useAnimation } from "framer-motion";
-import { getIconByName } from "@/lib/icons";
+import AppIcon from "@/components/os/AppIcon";
+import { portfolioConfig } from "@/config/portfolio";
+import { downloadResume } from "@/lib/resume";
 import { useWindowStore } from "@/store/useWindowStore";
 import { useDesktopStore } from "@/store/useDesktopStore";
 import { getGlassStyles } from "@/lib/theme";
@@ -14,7 +16,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { Play, CopyPlus, Edit2, Trash2, Info, Download, ExternalLink } from "lucide-react";
+import { Play, Download, ExternalLink } from "lucide-react";
 
 interface DesktopIconProps {
   app: {
@@ -32,12 +34,14 @@ interface DesktopIconProps {
 export default function DesktopIcon({ app, onDragStart, onSnap }: DesktopIconProps) {
   const openWindow  = useWindowStore((state) => state.openWindow);
   const glassMode   = useDesktopStore((state) => state.glassMode);
-  const Icon        = getIconByName(app.icon);
   const controls    = useAnimation();
   const x           = useMotionValue(0);
   const y           = useMotionValue(0);
   const isDragging  = useRef(false);
   const clickBlocked = useRef(false);
+  const isTouch     = useRef(false);
+
+  const open = () => openWindow(app.appId, app.name);
 
   const handleDragStart = () => {
     isDragging.current  = true;
@@ -61,6 +65,10 @@ export default function DesktopIcon({ app, onDragStart, onSnap }: DesktopIconPro
     <ContextMenu>
       <ContextMenuTrigger>
         <motion.div
+          role="button"
+          tabIndex={0}
+          aria-label={`Open ${app.name}`}
+          onPointerDown={(e) => { isTouch.current = e.pointerType === "touch"; }}
           drag
           dragMomentum={false}
           dragElastic={0}
@@ -70,23 +78,31 @@ export default function DesktopIcon({ app, onDragStart, onSnap }: DesktopIconPro
           className={cn(
             "flex flex-col items-center gap-1 p-2 rounded-lg w-24",
             "hover:bg-black/10 dark:hover:bg-white/10 transition-colors",
+            "outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
           )}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
           onClick={(e) => {
             e.stopPropagation();
-            if (clickBlocked.current) return;
+            // Touch has no reliable double-click, so a single tap opens
+            if (isTouch.current && !clickBlocked.current) open();
           }}
           onDoubleClick={() => {
-            if (clickBlocked.current) return;
-            openWindow(app.appId, app.name);
+            if (clickBlocked.current || isTouch.current) return;
+            open();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              open();
+            }
           }}
           whileDrag={{ cursor: "grabbing" }}
         >
-          <div className="p-3 bg-white/20 dark:bg-white/5 backdrop-blur-sm border border-black/10 dark:border-white/10 rounded-xl shadow-lg">
-            <Icon size={32} className="text-slate-600 dark:text-slate-100 drop-shadow-md" />
+          <div className="p-3 bg-black/25 dark:bg-white/5 backdrop-blur-sm border border-white/15 dark:border-white/10 rounded-xl shadow-lg">
+            <AppIcon name={app.icon} size={32} className="text-white drop-shadow-md" />
           </div>
-          <span className="text-slate-900 dark:text-white text-[12px] font-medium text-center px-1 rounded truncate w-full drop-shadow-[0_1px_3px_rgba(0,0,0,0.4)] dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+          <span className="text-white text-[12px] font-medium text-center px-1 rounded truncate w-full [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
             {app.name}
           </span>
         </motion.div>
@@ -95,23 +111,18 @@ export default function DesktopIcon({ app, onDragStart, onSnap }: DesktopIconPro
       <ContextMenuContent className={cn("w-64 rounded-xl border", getGlassStyles(glassMode, "menu"))}>
         <ContextMenuItem
           className="gap-2 font-semibold cursor-pointer focus:bg-blue-500 focus:text-white"
-          onClick={() => openWindow(app.appId, app.name)}
+          onClick={open}
         >
           <Play size={16} />
           Open
         </ContextMenuItem>
-        <ContextMenuItem
-          className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white"
-          onClick={() => openWindow(app.appId, app.name)}
-        >
-          <CopyPlus size={16} />
-          Open in New Window
-        </ContextMenuItem>
-
         {app.appId === "resume" && (
           <>
             <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
-            <ContextMenuItem className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white">
+            <ContextMenuItem
+              className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white"
+              onClick={async () => { if (!(await downloadResume())) open(); }}
+            >
               <Download size={16} />
               Download Resume
             </ContextMenuItem>
@@ -121,28 +132,15 @@ export default function DesktopIcon({ app, onDragStart, onSnap }: DesktopIconPro
         {app.appId === "projects" && (
           <>
             <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
-            <ContextMenuItem className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white">
+            <ContextMenuItem
+              className="gap-2 cursor-pointer focus:bg-blue-500 focus:text-white"
+              onClick={() => window.open(portfolioConfig.socials.github, "_blank", "noopener,noreferrer")}
+            >
               <ExternalLink size={16} />
-              Open External Link
+              View GitHub Profile
             </ContextMenuItem>
           </>
         )}
-
-        <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
-        <ContextMenuItem className="gap-2 opacity-40 cursor-not-allowed" disabled>
-          <Edit2 size={16} />
-          Rename
-        </ContextMenuItem>
-        <ContextMenuItem className="gap-2 opacity-40 cursor-not-allowed" disabled>
-          <Trash2 size={16} />
-          Delete
-        </ContextMenuItem>
-
-        <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
-        <ContextMenuItem className="gap-2 cursor-default focus:bg-blue-500 focus:text-white">
-          <Info size={16} />
-          Properties
-        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );

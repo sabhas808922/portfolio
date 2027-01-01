@@ -2,13 +2,29 @@
 
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { ExternalLink, Star, Trophy, Code2, GitBranch, Zap, Users, TrendingUp } from "lucide-react";
+import { ExternalLink, Trophy, Code2, GitBranch, Zap, Users, TrendingUp } from "lucide-react";
 import { portfolioConfig } from "@/config/portfolio";
 
 // ── Types ────────────────────────────────────────────────────────────────────
-interface LeetCodeData { solved?: number; easy?: number; medium?: number; hard?: number; ranking?: number; contestRating?: number; contestsAttended?: number; fallbackUsed?: boolean; }
-interface CodeforcesData { rating?: number; maxRating?: number; rank?: string; maxRank?: string; rankColor?: string; contests?: number; avatar?: string; fallbackUsed?: boolean; }
-interface GitHubData { publicRepos?: number; followers?: number; following?: number; totalStars?: number; topLanguages?: string[]; avatar?: string; name?: string; fallbackUsed?: boolean; }
+interface LeetCodeData { solved?: number; easy?: number; medium?: number; hard?: number; ranking?: number; contestRating?: number; contestsAttended?: number; }
+interface CodeforcesData { rating?: number; maxRating?: number; rank?: string; maxRank?: string; contests?: number; avatar?: string; }
+interface GitHubData { publicRepos?: number; followers?: number; following?: number; totalStars?: number; topLanguages?: string[]; avatar?: string; name?: string; }
+
+type Stats<T> = { status: "loading" | "error" } | { status: "ok"; data: T };
+
+/** Loads one platform's live stats. Failures are reported, never replaced with made-up numbers. */
+function useStats<T>(url: string): Stats<T> {
+  const [stats, setStats] = useState<Stats<T>>({ status: "loading" });
+  useEffect(() => {
+    let active = true;
+    fetch(url)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((data: T) => active && setStats({ status: "ok", data }))
+      .catch(() => active && setStats({ status: "error" }));
+    return () => { active = false; };
+  }, [url]);
+  return stats;
+}
 
 type Tab = "all" | "competitive" | "dev";
 
@@ -30,12 +46,22 @@ function cfRankColor(rank: string): string {
   if (r.includes("international grand")) return "#FF0000";
   if (r.includes("grandmaster")) return "#FF0000";
   if (r.includes("international master")) return "#FF8C00";
+  if (r.includes("candidate")) return "#D25BD2"; // before "master", which it contains
   if (r.includes("master")) return "#FF8C00";
-  if (r.includes("candidate")) return "#AA00AA";
-  if (r.includes("expert")) return "#0000FF";
+  if (r.includes("expert")) return "#7C8CFF";
   if (r.includes("specialist")) return "#03A89E";
-  if (r.includes("pupil")) return "#008000";
+  if (r.includes("pupil")) return "#3FAE3F";
   return "#808080";
+}
+
+// ── AtCoder colour bands, derived from the rating ────────────────────────────
+function atcoderRank(rating: number): { name: string; color: string } {
+  const bands: [number, string, string][] = [
+    [2800, "Red", "#FF4B4B"], [2400, "Orange", "#FF8000"], [2000, "Yellow", "#C0C000"], [1600, "Blue", "#7C8CFF"],
+    [1200, "Cyan", "#00C0C0"], [800, "Green", "#3FAE3F"], [400, "Brown", "#B5763A"],
+  ];
+  const band = bands.find(([min]) => rating >= min);
+  return band ? { name: band[1], color: band[2] } : { name: "Gray", color: "#808080" };
 }
 
 // ── Animated counter ─────────────────────────────────────────────────────────
@@ -57,6 +83,10 @@ function Counter({ value, duration = 1200 }: { value: number; duration?: number 
 // ── Skeleton ─────────────────────────────────────────────────────────────────
 function Skeleton({ className = "" }: { className?: string }) {
   return <div className={`animate-pulse rounded-lg bg-white/8 ${className}`} />;
+}
+
+function Unavailable() {
+  return <p className="text-sm text-white/50">Stats couldn&apos;t be loaded right now. View the profile for current numbers.</p>;
 }
 
 // ── Stat pill ─────────────────────────────────────────────────────────────────
@@ -102,24 +132,18 @@ function Card({ platform, url, children }: { platform: keyof typeof PLATFORMS; u
 }
 
 // ── LeetCode Card ────────────────────────────────────────────────────────────
-function LeetCodeCard() {
+function LeetCodeCard({ stats }: { stats: Stats<LeetCodeData> }) {
   const cfg = portfolioConfig.codingProfiles.leetcode;
-  const [data, setData] = useState<LeetCodeData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const data = stats.status === "ok" ? stats.data : null;
 
-  useEffect(() => {
-    fetch(`/api/leetcode?username=${cfg.username}`)
-      .then(r => r.json()).then(setData).catch(() => setData(cfg.fallback)).finally(() => setLoading(false));
-  }, []);
-
-  const solved = data?.solved ?? cfg.fallback.solved;
-  const easy   = data?.easy   ?? cfg.fallback.easy;
-  const medium = data?.medium ?? cfg.fallback.medium;
-  const hard   = data?.hard   ?? cfg.fallback.hard;
+  const solved = data?.solved ?? 0;
+  const easy   = data?.easy   ?? 0;
+  const medium = data?.medium ?? 0;
+  const hard   = data?.hard   ?? 0;
 
   return (
     <Card platform="leetcode" url={cfg.profileUrl}>
-      {loading ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-full" /></> : (
+      {stats.status === "error" ? <Unavailable /> : stats.status === "loading" ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-full" /></> : (
         <>
           <div>
             <div className="text-3xl font-black text-white"><Counter value={solved} /></div>
@@ -134,7 +158,7 @@ function LeetCodeCard() {
                 <span className="text-[10px] w-7 font-medium" style={{ color }}>{label}</span>
                 <div className="flex-1 h-1.5 rounded-full" style={{ background: "rgba(255,255,255,0.08)" }}>
                   <motion.div className="h-full rounded-full" style={{ background: color }}
-                    initial={{ width: 0 }} animate={{ width: `${(val / max) * 100}%` }}
+                    initial={{ width: 0 }} animate={{ width: `${max ? (val / max) * 100 : 0}%` }}
                     transition={{ duration: 0.8, delay: 0.2 }} />
                 </div>
                 <span className="text-[10px] text-white/50 w-6 text-right">{val}</span>
@@ -153,25 +177,19 @@ function LeetCodeCard() {
 }
 
 // ── Codeforces Card ──────────────────────────────────────────────────────────
-function CodeforcesCard() {
+function CodeforcesCard({ stats }: { stats: Stats<CodeforcesData> }) {
   const cfg = portfolioConfig.codingProfiles.codeforces;
-  const [data, setData] = useState<CodeforcesData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const data = stats.status === "ok" ? stats.data : null;
 
-  useEffect(() => {
-    fetch(`/api/codeforces?handle=${cfg.handle}`)
-      .then(r => r.json()).then(setData).catch(() => setData(cfg.fallback)).finally(() => setLoading(false));
-  }, []);
-
-  const rating    = data?.rating    ?? cfg.fallback.rating;
-  const maxRating = data?.maxRating ?? cfg.fallback.maxRating;
-  const rank      = data?.rank      ?? cfg.fallback.rank;
-  const contests  = data?.contests  ?? cfg.fallback.contests;
+  const rating    = data?.rating    ?? 0;
+  const maxRating = data?.maxRating ?? 0;
+  const rank      = data?.rank      ?? "Unrated";
+  const contests  = data?.contests  ?? 0;
   const rankColor = cfRankColor(rank);
 
   return (
     <Card platform="codeforces" url={cfg.profileUrl}>
-      {loading ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-32" /></> : (
+      {stats.status === "error" ? <Unavailable /> : stats.status === "loading" ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-32" /></> : (
         <>
           <div className="flex items-end gap-3">
             <div>
@@ -205,24 +223,18 @@ function CodeforcesCard() {
 }
 
 // ── GitHub Card ──────────────────────────────────────────────────────────────
-function GitHubCard() {
+function GitHubCard({ stats }: { stats: Stats<GitHubData> }) {
   const cfg = portfolioConfig.codingProfiles.github;
-  const [data, setData] = useState<GitHubData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const data = stats.status === "ok" ? stats.data : null;
 
-  useEffect(() => {
-    fetch(`/api/github?username=${cfg.username}`)
-      .then(r => r.json()).then(setData).catch(() => setData(cfg.fallback)).finally(() => setLoading(false));
-  }, []);
-
-  const repos     = data?.publicRepos ?? cfg.fallback.repos;
-  const followers = data?.followers   ?? cfg.fallback.followers;
-  const stars     = data?.totalStars  ?? cfg.fallback.stars;
+  const repos     = data?.publicRepos ?? 0;
+  const followers = data?.followers   ?? 0;
+  const stars     = data?.totalStars  ?? 0;
   const langs     = data?.topLanguages ?? [];
 
   return (
     <Card platform="github" url={cfg.profileUrl}>
-      {loading ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-full" /></> : (
+      {stats.status === "error" ? <Unavailable /> : stats.status === "loading" ? <><Skeleton className="h-8 w-24" /><Skeleton className="h-4 w-full" /></> : (
         <>
           <div className="flex gap-4">
             <div><div className="text-2xl font-black text-white"><Counter value={repos} /></div><div className="text-[10px] text-white/40">repos</div></div>
@@ -296,13 +308,13 @@ function HackerRankCard() {
 
 function AtCoderCard() {
   const cfg = portfolioConfig.codingProfiles.atcoder;
-  const rankColors: Record<string, string> = { Grey: "#808080", Brown: "#804000", Green: "#008000", Cyan: "#00C0C0", Blue: "#0000FF", Yellow: "#C0C000", Orange: "#FF8000", Red: "#FF0000" };
-  const color = rankColors[cfg.rank] ?? "#808080";
+  const rank = atcoderRank(cfg.rating);
+  const color = rank.color;
   return (
     <Card platform="atcoder" url={cfg.profileUrl}>
       <div className="flex items-end gap-3">
         <div><div className="text-3xl font-black text-white">{cfg.rating}</div><div className="text-[10px] text-white/40">rating</div></div>
-        <div className="mb-1 px-2 py-0.5 rounded-md text-xs font-bold" style={{ background: `${color}20`, color }}>{cfg.rank}</div>
+        <div className="mb-1 px-2 py-0.5 rounded-md text-xs font-bold" style={{ background: `${color}20`, color }}>{rank.name}</div>
       </div>
       <div className="flex gap-2">
         <Pill label="Contests" value={cfg.contests} color="#00A0E9" />
@@ -316,11 +328,15 @@ export default function SocialApp() {
   const [tab, setTab] = useState<Tab>("all");
   const cfg = portfolioConfig.codingProfiles;
 
-  // Aggregate totals (static + fallback)
-  const totalSolved =
-    cfg.leetcode.fallback.solved +
-    cfg.codechef.solved +
-    cfg.gfg.solved;
+  const leetcode = useStats<LeetCodeData>("/api/leetcode");
+  const codeforces = useStats<CodeforcesData>("/api/codeforces");
+  const github = useStats<GitHubData>("/api/github");
+
+  const totalSolved = leetcode.status === "ok"
+    ? (leetcode.data.solved ?? 0) + cfg.codechef.solved + cfg.gfg.solved
+    : null;
+  const cfRating = codeforces.status === "ok" ? codeforces.data.rating : undefined;
+  const repoCount = github.status === "ok" ? github.data.publicRepos : undefined;
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "all",         label: "All Profiles",   icon: <Zap size={13} /> },
@@ -343,28 +359,34 @@ export default function SocialApp() {
             <span className="text-xs font-semibold uppercase tracking-widest" style={{ color: "#6366f1" }}>Competitive Programming</span>
           </div>
           <h1 className="text-3xl font-black text-white mb-1">{portfolioConfig.name} on the Web</h1>
-          <p className="text-sm text-white/50 mb-5">Live stats across all major coding platforms</p>
+          <p className="text-sm text-white/50 mb-5">Live stats from LeetCode, Codeforces and GitHub, plus other profiles</p>
 
           {/* Summary pills */}
           <div className="flex flex-wrap gap-3">
+            {totalSolved !== null && (
             <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl" style={{ background: "rgba(99,102,241,0.12)", border: "1px solid rgba(99,102,241,0.2)" }}>
               <Code2 size={14} style={{ color: "#6366f1" }} />
               <span className="text-xl font-black text-white"><Counter value={totalSolved} /></span>
               <span className="text-xs text-white/50">problems solved</span>
             </div>
+            )}
+            {!!cfRating && (
             <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl" style={{ background: "rgba(255,161,22,0.10)", border: "1px solid rgba(255,161,22,0.2)" }}>
               <Trophy size={14} style={{ color: "#FFA116" }} />
-              <span className="text-xl font-black text-white"><Counter value={cfg.codeforces.fallback.rating} /></span>
+              <span className="text-xl font-black text-white"><Counter value={cfRating} /></span>
               <span className="text-xs text-white/50">CF rating</span>
             </div>
+            )}
+            {repoCount !== undefined && (
             <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl" style={{ background: "rgba(232,232,232,0.06)", border: "1px solid rgba(232,232,232,0.12)" }}>
               <GitBranch size={14} style={{ color: "#E8E8E8" }} />
-              <span className="text-xl font-black text-white"><Counter value={cfg.github.fallback.repos} /></span>
+              <span className="text-xl font-black text-white"><Counter value={repoCount} /></span>
               <span className="text-xs text-white/50">GitHub repos</span>
             </div>
+            )}
             <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl" style={{ background: "rgba(0,234,100,0.08)", border: "1px solid rgba(0,234,100,0.15)" }}>
               <Users size={14} style={{ color: "#00EA64" }} />
-              <span className="text-xl font-black text-white"><Counter value={7} /></span>
+              <span className="text-xl font-black text-white"><Counter value={Object.keys(PLATFORMS).length} /></span>
               <span className="text-xs text-white/50">platforms</span>
             </div>
           </div>
@@ -373,7 +395,7 @@ export default function SocialApp() {
 
       {/* ── Tabs ── */}
       <div className="px-6 mb-5">
-        <div className="flex gap-1 p-1 rounded-xl w-fit" style={{ background: "rgba(255,255,255,0.05)" }}>
+        <div className="flex flex-wrap gap-1 p-1 rounded-xl w-fit" style={{ background: "rgba(255,255,255,0.05)" }}>
           {tabs.map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition-all duration-200"
@@ -390,24 +412,24 @@ export default function SocialApp() {
       <div className="px-6 pb-8">
         <motion.div
           key={tab}
-          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+          className="grid grid-cols-1 @lg:grid-cols-2 gap-4"
           initial="hidden" animate="visible"
           variants={{ visible: { transition: { staggerChildren: 0.07 } }, hidden: {} }}
         >
-          {(tab === "all" || tab === "competitive") && <LeetCodeCard />}
-          {(tab === "all" || tab === "competitive") && <CodeforcesCard />}
+          {(tab === "all" || tab === "competitive") && <LeetCodeCard stats={leetcode} />}
+          {(tab === "all" || tab === "competitive") && <CodeforcesCard stats={codeforces} />}
           {(tab === "all" || tab === "competitive") && <CodeChefCard />}
           {(tab === "all" || tab === "competitive") && <GFGCard />}
           {(tab === "all" || tab === "competitive") && <HackerRankCard />}
           {(tab === "all" || tab === "competitive") && <AtCoderCard />}
-          {(tab === "all" || tab === "dev")         && <GitHubCard />}
+          {(tab === "all" || tab === "dev")         && <GitHubCard stats={github} />}
         </motion.div>
       </div>
 
       {/* ── Footer ── */}
       <div className="px-6 pb-6 text-center">
         <p className="text-[10px]" style={{ color: "rgba(255,255,255,0.2)" }}>
-          Live data refreshed hourly · Static stats updated manually in <code className="font-mono">portfolio.ts</code>
+          LeetCode, Codeforces and GitHub refresh hourly · Other stats are updated by hand
         </p>
       </div>
     </div>

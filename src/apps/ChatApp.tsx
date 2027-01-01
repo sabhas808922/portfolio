@@ -3,23 +3,18 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { ChatMessage } from "@/types/os";
 import { portfolioConfig } from "@/config/portfolio";
-import { Send, MessageCircle, Wifi, X } from "lucide-react";
+import { Send, MessageCircle, X } from "lucide-react";
 
 // ---------------------------------------------------------------------------
-// Bot auto-reply pool — picked randomly after a short "typing" delay
+// Auto-replies, shown only after the server confirms delivery
 // ---------------------------------------------------------------------------
-const BOT_REPLIES = [
-  "Hey! Thanks for reaching out 👋 I'll get back to you soon.",
-  "Got it! I read every message personally. Expect a reply within 24h 🚀",
-  "Thanks for the message! I'll ping you back when I can — usually pretty quick 😊",
-  "Appreciate you writing in! I'm probably deep in some code right now, but I'll reply soon 💻",
-  "Message received loud and clear! Chat soon ✌️",
-  "Awesome, thanks for writing! I'll catch up with you shortly 🙌",
-];
+const REPLY_WITH_EMAIL = "Thanks, your message was delivered! Abhas will reply to your email.";
+const REPLY_WITHOUT_EMAIL = "Thanks, your message was delivered! You didn't leave an email, so include a way to reach you if you'd like a reply.";
+const MIN_MESSAGE = 10;
 
 const INITIAL_BOT_MESSAGE: ChatMessage = {
   id: "init-0",
-  content: `Hey there! 👋 I'm Abhas's AI assistant. Send me a message and I'll make sure ${portfolioConfig.name} sees it.`,
+  content: `Hey there! 👋 Send a message here and it goes straight to ${portfolioConfig.name}'s inbox.`,
   sender: "bot",
   timestamp: new Date(),
 };
@@ -45,14 +40,17 @@ export default function ChatApp() {
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_BOT_MESSAGE]);
   const [inputText, setInputText] = useState("");
   const [senderName, setSenderName] = useState("");
+  const [senderEmail, setSenderEmail] = useState("");
   const [nameConfirmed, setNameConfirmed] = useState(false);
   const [isBotTyping, setIsBotTyping] = useState(false);
   const [cooldown, setCooldown] = useState(0); // seconds remaining
+  const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [charCount, setCharCount] = useState(0);
 
   const scrollRef     = useRef<HTMLDivElement>(null);
   const inputRef      = useRef<HTMLTextAreaElement>(null);
+  const honeypotRef   = useRef<HTMLInputElement>(null);
+  const typingTimer   = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cooldownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Scroll to bottom whenever messages change
@@ -80,6 +78,7 @@ export default function ChatApp() {
   useEffect(() => {
     return () => {
       if (cooldownTimer.current) clearInterval(cooldownTimer.current);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
     };
   }, []);
 
@@ -89,6 +88,11 @@ export default function ChatApp() {
     const clean = senderName.trim();
     if (clean.length < 2) {
       setError("Please enter your name (at least 2 characters).");
+      return;
+    }
+    const email = senderEmail.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Please enter a valid email, or leave it blank.");
       return;
     }
     setNameConfirmed(true);
@@ -104,13 +108,14 @@ export default function ChatApp() {
     setTimeout(() => inputRef.current?.focus(), 100);
   };
 
+  const trimmedLength = inputText.trim().length;
+  const canSend = trimmedLength >= MIN_MESSAGE && cooldown === 0 && nameConfirmed && !isSending;
+
   // ---- Send message ----
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (cooldown > 0) return;
-
+    if (!canSend) return;
     const text = inputText.trim();
-    if (!text) return;
 
     setError(null);
 
@@ -125,7 +130,15 @@ export default function ChatApp() {
     };
     setMessages((prev) => [...prev, visitorMsg]);
     setInputText("");
-    setCharCount(0);
+    setIsSending(true);
+    if (inputRef.current) inputRef.current.style.height = "auto";
+
+    // Nothing was delivered: flag the bubble and give the text back for another try
+    const fail = (reason: string) => {
+      setMessages((prev) => prev.map((m) => (m.id === visitorMsg.id ? { ...m, status: "error" } : m)));
+      setInputText((current) => current || text);
+      setError(reason);
+    };
 
     // Submit to API
     try {
@@ -135,18 +148,15 @@ export default function ChatApp() {
         body: JSON.stringify({
           name: senderName.trim(),
           message: text,
-          honeypot: "", // always empty for real users
+          email: senderEmail.trim(),
+          honeypot: honeypotRef.current?.value ?? "",
         }),
       });
 
       const data = await res.json();
 
       if (!res.ok) {
-        // Update the message to error state
-        setMessages((prev) =>
-          prev.map((m) => (m.id === visitorMsg.id ? { ...m, status: "error" } : m))
-        );
-        setError(data.error ?? "Something went wrong. Please try again.");
+        fail(data.error ?? "Something went wrong. Please try again.");
         return;
       }
 
@@ -159,22 +169,20 @@ export default function ChatApp() {
       startCooldown();
       const typingDelay = 800 + Math.random() * 1200;
       setIsBotTyping(true);
-      setTimeout(() => {
+      typingTimer.current = setTimeout(() => {
         setIsBotTyping(false);
-        const reply = BOT_REPLIES[Math.floor(Math.random() * BOT_REPLIES.length)];
         const botMsg: ChatMessage = {
           id: generateId(),
-          content: reply,
+          content: senderEmail.trim() ? REPLY_WITH_EMAIL : REPLY_WITHOUT_EMAIL,
           sender: "bot",
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, botMsg]);
       }, typingDelay);
     } catch {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === visitorMsg.id ? { ...m, status: "error" } : m))
-      );
-      setError("Network error — please check your connection and try again.");
+      fail("Network error — please check your connection and try again.");
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -184,8 +192,6 @@ export default function ChatApp() {
       handleSend(e as unknown as React.FormEvent);
     }
   };
-
-  const canSend = inputText.trim().length >= 10 && cooldown === 0 && nameConfirmed;
 
   return (
     <div className="flex flex-col h-full bg-[#0a0a0f] text-white overflow-hidden">
@@ -205,17 +211,11 @@ export default function ChatApp() {
           >
             {portfolioConfig.name.charAt(0)}
           </div>
-          {/* Online indicator */}
-          <span
-            className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[#0a0a0f]"
-            style={{ background: "#22c55e" }}
-          />
         </div>
         <div className="flex-1">
           <p className="font-semibold text-sm leading-tight">{portfolioConfig.name}</p>
-          <p className="text-xs flex items-center gap-1" style={{ color: "#22c55e" }}>
-            <Wifi size={10} />
-            Online · AbhasOS Messenger
+          <p className="text-xs flex items-center gap-1" style={{ color: "rgba(255,255,255,0.55)" }}>
+            AbhasOS Messenger
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -259,7 +259,7 @@ export default function ChatApp() {
           style={{ background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.25)", color: "#fca5a5" }}
         >
           <span>{error}</span>
-          <button onClick={() => setError(null)} className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
+          <button aria-label="Dismiss error" onClick={() => setError(null)} className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
             <X size={14} />
           </button>
         </div>
@@ -276,15 +276,16 @@ export default function ChatApp() {
             <p className="text-xs text-center" style={{ color: "rgba(255,255,255,0.4)" }}>
               Introduce yourself to get started
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 autoFocus
+                aria-label="Your name"
                 type="text"
                 placeholder="Your name…"
                 maxLength={50}
                 value={senderName}
                 onChange={(e) => setSenderName(e.target.value)}
-                className="flex-1 px-4 py-2.5 rounded-xl text-sm outline-none transition-all"
+                className="flex-1 min-w-40 px-4 py-2.5 rounded-xl text-sm outline-none transition-all"
                 style={{
                   background: "rgba(255,255,255,0.05)",
                   border: "1px solid rgba(255,255,255,0.1)",
@@ -292,6 +293,15 @@ export default function ChatApp() {
                 }}
                 onFocus={(e) => (e.target.style.borderColor = "rgba(99,102,241,0.6)")}
                 onBlur={(e) => (e.target.style.borderColor = "rgba(255,255,255,0.1)")}
+              />
+              <input
+                type="email"
+                aria-label="Your email (optional)"
+                placeholder="Email for a reply (optional)"
+                maxLength={254}
+                value={senderEmail}
+                onChange={(e) => setSenderEmail(e.target.value)}
+                className="flex-1 min-w-48 px-4 py-2.5 rounded-xl text-sm outline-none transition-all bg-white/5 border border-white/10 focus:border-indigo-500/60 text-white"
               />
               <button
                 type="submit"
@@ -311,6 +321,7 @@ export default function ChatApp() {
           <form onSubmit={handleSend} className="space-y-2">
             {/* Honeypot — visually hidden, keeps bots out */}
             <input
+              ref={honeypotRef}
               type="text"
               name="website"
               tabIndex={-1}
@@ -325,6 +336,7 @@ export default function ChatApp() {
                 <textarea
                   ref={inputRef}
                   rows={1}
+                  aria-label="Message"
                   maxLength={500}
                   placeholder={
                     cooldown > 0
@@ -335,7 +347,6 @@ export default function ChatApp() {
                   disabled={cooldown > 0}
                   onChange={(e) => {
                     setInputText(e.target.value);
-                    setCharCount(e.target.value.length);
                     // Auto-resize textarea
                     e.target.style.height = "auto";
                     e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
@@ -356,6 +367,7 @@ export default function ChatApp() {
               <button
                 type="submit"
                 disabled={!canSend}
+                aria-label="Send message"
                 className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-all duration-200 disabled:opacity-35"
                 style={{
                   background: canSend
@@ -371,22 +383,22 @@ export default function ChatApp() {
             {/* Char counter + cooldown */}
             <div className="flex justify-between items-center px-1">
               <span className="text-xs" style={{ color: "rgba(255,255,255,0.25)" }}>
-                {inputText.length > 0 && inputText.length < 10
-                  ? `${10 - inputText.length} more chars needed`
+                {trimmedLength > 0 && trimmedLength < MIN_MESSAGE
+                  ? `${MIN_MESSAGE - trimmedLength} more chars needed`
                   : ""}
               </span>
               <span
                 className="text-xs transition-colors"
                 style={{
                   color:
-                    charCount > 450
+                    inputText.length > 450
                       ? "#ef4444"
-                      : charCount > 350
+                      : inputText.length > 350
                       ? "#f59e0b"
                       : "rgba(255,255,255,0.25)",
                 }}
               >
-                {charCount > 0 ? `${charCount}/500` : ""}
+                {inputText.length > 0 ? `${inputText.length}/500` : ""}
               </span>
             </div>
 
@@ -433,7 +445,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mb-0.5"
           style={{ background: "linear-gradient(135deg, #6366f1, #8b5cf6)" }}
         >
-          A
+          {portfolioConfig.name.charAt(0)}
         </div>
       )}
 
@@ -469,7 +481,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
                 }
           }
         >
-          {message.content}
+          <span className="whitespace-pre-wrap break-words">{message.content}</span>
           {isError && (
             <span className="block text-[10px] mt-1 opacity-70">⚠ Not delivered</span>
           )}

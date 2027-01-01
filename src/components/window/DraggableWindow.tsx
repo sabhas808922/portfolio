@@ -2,12 +2,13 @@
 
 import { motion, useMotionValue, useDragControls } from "framer-motion";
 import { useState } from "react";
-import { X, Minus, Square, Maximize2 } from "lucide-react";
+import { X, Minus, Maximize2 } from "lucide-react";
 import { useWindowStore } from "@/store/useWindowStore";
 import { useDesktopStore } from "@/store/useDesktopStore";
 import { getGlassStyles } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { WindowState } from "@/types/os";
+import { useViewport, TASKBAR_H, DOCK_H } from "@/hooks/useViewport";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -27,6 +28,7 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
     focusWindow, 
     minimizeWindow, 
     maximizeWindow,
+    updateWindowPosition,
     updateWindowSize,
     activeWindowId,
     windows,
@@ -39,41 +41,57 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
   const [localSize, setLocalSize] = useState<{ width: number; height: number } | null>(null);
   const dragControls = useDragControls();
 
-  // Mission Control Grid Math
+  const { width: screenW, height: screenH, isMobile } = useViewport();
+
+  // Phones always get full-screen windows; maximized windows stop above the dock
+  const fills = window.isMaximized || isMobile;
+  const areaH = screenH - TASKBAR_H - DOCK_H;
+  const width = fills ? screenW : Math.min(localSize?.width ?? window.size.width, screenW);
+  const height = fills ? areaH : Math.min(localSize?.height ?? window.size.height, screenH - TASKBAR_H);
+
+  // Keep enough of the title bar on screen to grab, even after the browser is resized
+  const bounds = { left: 120 - width, right: screenW - 120, top: TASKBAR_H, bottom: screenH - DOCK_H - 36 };
+  const restX = fills ? 0 : Math.min(Math.max(window.position.x, bounds.left), bounds.right);
+  const restY = fills ? TASKBAR_H : Math.max(Math.min(window.position.y, bounds.bottom), bounds.top);
+
+  // Mission Control: scale each window to fit its cell between the taskbar and dock
   const openWindows = windows.filter(w => !w.isMinimized);
-  const index = openWindows.findIndex(w => w.id === window.id);
-  
+  const index = Math.max(0, openWindows.findIndex(w => w.id === window.id));
   const cols = Math.max(1, Math.ceil(Math.sqrt(openWindows.length)));
   const rows = Math.max(1, Math.ceil(openWindows.length / cols));
-  
-  const screenW = typeof globalThis.window !== 'undefined' ? globalThis.window.innerWidth : 1200;
-  const screenH = typeof globalThis.window !== 'undefined' ? globalThis.window.innerHeight : 800;
-  
   const cellW = screenW / cols;
-  const cellH = screenH / rows;
-  
-  const row = Math.floor(index / cols);
-  const col = index % cols;
-  
-  const mcX = (col * cellW) + (cellW / 2) - (window.size.width / 2);
-  const mcY = (row * cellH) + (cellH / 2) - (window.size.height / 2);
+  const cellH = areaH / rows;
+  const mcScale = Math.min(0.7, (cellW * 0.85) / width, (cellH * 0.85) / height);
+  const mcX = (index % cols) * cellW + (cellW - width * mcScale) / 2;
+  const mcY = TASKBAR_H + Math.floor(index / cols) * cellH + (cellH - height * mcScale) / 2;
+
+  const inMissionControl = isMissionControlActive && !window.isMinimized;
+  const canDrag = !fills && !isMissionControlActive;
+
+  const x = useMotionValue(restX);
+  const y = useMotionValue(restY);
 
   return (
     <motion.div
-      drag={!window.isMaximized && !isMissionControlActive}
+      role="dialog"
+      aria-label={window.title}
+      inert={window.isMinimized}
+      drag={canDrag}
       dragListener={false}
       dragControls={dragControls}
       dragMomentum={false}
-      onDragStart={() => focusWindow(window.id)}
-      onPointerDownCapture={() => focusWindow(window.id)}
+      dragElastic={0}
+      dragConstraints={bounds}
+      onDragEnd={() => updateWindowPosition(window.id, x.get(), y.get())}
+      onPointerDownCapture={() => { if (!isMissionControlActive && !isFocused) focusWindow(window.id); }}
       initial={{ scale: 0.9, opacity: 0 }}
-      animate={{ 
-        scale: isMissionControlActive ? 0.5 : (window.isMinimized ? 0 : 1), 
+      animate={{
+        scale: window.isMinimized ? 0 : inMissionControl ? mcScale : 1,
         opacity: window.isMinimized ? 0 : 1,
-        x: isMissionControlActive ? mcX : (window.isMaximized ? 0 : window.position.x),
-        y: isMissionControlActive ? mcY : (window.isMaximized ? 32 : (window.isMinimized ? window.position.y + 100 : window.position.y)),
-        width: window.isMaximized ? "100%" : (localSize ? localSize.width : window.size.width),
-        height: window.isMaximized ? "calc(100% - 32px)" : (localSize ? localSize.height : window.size.height),
+        x: inMissionControl ? mcX : restX,
+        y: inMissionControl ? mcY : window.isMinimized ? restY + 100 : restY,
+        width,
+        height,
       }}
       transition={{
         // Instant update for width/height while actively resizing
@@ -83,13 +101,15 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
         default: { type: "spring", stiffness: 300, damping: 30 }
       }}
       style={{ 
+        x,
+        y,
         zIndex: window.zIndex,
         pointerEvents: window.isMinimized ? "none" : "auto",
       }}
       className={cn(
         "absolute top-0 left-0 origin-top-left rounded-xl overflow-hidden shadow-2xl flex flex-col transition-shadow",
         isFocused ? "shadow-black/40 ring-1 ring-white/20" : "shadow-black/20",
-        window.isMaximized ? "rounded-none" : ""
+        fills ? "rounded-none" : ""
       )}
     >
       {/* Title Bar */}
@@ -98,34 +118,41 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
         <ContextMenuTrigger>
           <div 
             className={cn(
-              "h-9 flex items-center justify-between px-3 cursor-default select-none border-b",
+              "h-9 flex items-center shrink-0 justify-between px-3 cursor-default select-none border-b",
+              canDrag && "touch-none",
               getGlassStyles(glassMode, 'window')
             )}
-            onDoubleClick={() => maximizeWindow(window.id)}
+            onDoubleClick={() => { if (!isMobile) maximizeWindow(window.id); }}
             onPointerDown={(e) => {
-              focusWindow(window.id);
-              if (!window.isMaximized && !isMissionControlActive) {
+              if (canDrag) {
                 dragControls.start(e);
               }
             }}
           >
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 group ml-1">
+              <div
+                className="flex items-center gap-2 max-md:gap-3 group ml-1"
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
                 <button 
+                  aria-label={`Close ${window.title}`}
                   onClick={(e) => { e.stopPropagation(); closeWindow(window.id); }}
-                  className="w-3 h-3 rounded-full bg-red-500/80 hover:bg-red-500 flex items-center justify-center transition-colors"
+                  className="size-3 max-md:size-5 rounded-full bg-red-500/80 hover:bg-red-500 flex items-center justify-center transition-colors"
                 >
                   <X size={8} className="text-black/60 opacity-0 group-hover:opacity-100" />
                 </button>
                 <button 
+                  aria-label={`Minimize ${window.title}`}
                   onClick={(e) => { e.stopPropagation(); minimizeWindow(window.id); }}
-                  className="w-3 h-3 rounded-full bg-yellow-500/80 hover:bg-yellow-500 flex items-center justify-center transition-colors"
+                  className="size-3 max-md:size-5 rounded-full bg-yellow-500/80 hover:bg-yellow-500 flex items-center justify-center transition-colors"
                 >
                   <Minus size={8} className="text-black/60 opacity-0 group-hover:opacity-100" />
                 </button>
                 <button 
+                  aria-label={`Maximize ${window.title}`}
                   onClick={(e) => { e.stopPropagation(); maximizeWindow(window.id); }}
-                  className="w-3 h-3 rounded-full bg-green-500/80 hover:bg-green-500 flex items-center justify-center transition-colors"
+                  className="size-3 max-md:size-5 rounded-full bg-green-500/80 hover:bg-green-500 flex max-md:hidden items-center justify-center transition-colors"
                 >
                   <Maximize2 size={8} className="text-black/60 opacity-0 group-hover:opacity-100" />
                 </button>
@@ -151,7 +178,7 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
             <Maximize2 size={16} />
             {window.isMaximized ? "Restore" : "Maximize"}
           </ContextMenuItem>
-          <ContextMenuSeparator className="os-separator" />
+          <ContextMenuSeparator className="bg-black/10 dark:bg-white/10" />
           <ContextMenuItem 
             className="gap-2 cursor-pointer text-red-500 focus:bg-red-500 focus:text-white"
             onClick={() => closeWindow(window.id)}
@@ -164,20 +191,25 @@ export default function DraggableWindow({ window, children }: DraggableWindowPro
 
       {/* Content Area */}
       <div className={cn(
-        "flex-1 overflow-auto custom-scrollbar",
-        glassMode === 'solid' ? 'bg-black/70 dark:bg-black/90' : 'bg-white/10 dark:bg-black/60 backdrop-blur-2xl'
+        "@container flex-1 min-h-0 overflow-auto custom-scrollbar select-text",
+        glassMode === 'solid' ? 'bg-white dark:bg-zinc-950' : 'bg-(--glass-content-bg) backdrop-blur-2xl'
       )}>
         {children}
       </div>
       
+      {/* In Mission Control a click picks the window instead of hitting its content */}
+      {inMissionControl && (
+        <button
+          className="absolute inset-0 z-[60] cursor-pointer"
+          aria-label={`Show ${window.title}`}
+          onClick={() => focusWindow(window.id)}
+        />
+      )}
+
       {/* Resize Handle (Bottom Right) */}
-      {!window.isMaximized && (
+      {canDrag && (
         <motion.div 
-          className="absolute bottom-0 right-0 w-6 h-6 cursor-nwse-resize bg-transparent z-50"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            setLocalSize({ width: window.size.width, height: window.size.height });
-          }}
+          className="absolute bottom-0 right-0 w-6 h-6 cursor-nwse-resize touch-none bg-transparent z-50"
           onPan={(e, info) => {
             const newWidth = Math.max(300, window.size.width + info.offset.x);
             const newHeight = Math.max(200, window.size.height + info.offset.y);

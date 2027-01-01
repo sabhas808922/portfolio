@@ -5,7 +5,6 @@ import { WindowState, AppId } from '@/types/os';
 interface WindowStore {
   windows: WindowState[];
   activeWindowId: string | null;
-  baseZIndex: number;
   isMissionControlActive: boolean;
   
   openWindow: (appId: AppId, title: string, options?: Partial<WindowState>) => void;
@@ -20,16 +19,35 @@ interface WindowStore {
   toggleMissionControl: () => void;
 }
 
+const BASE_Z = 10;
+
+/**
+ * Re-number z-indexes from BASE_Z in stacking order, optionally raising one window.
+ * Keeps values small so windows never climb above the taskbar and dock (z-50).
+ */
+function restack(windows: WindowState[], topId?: string): WindowState[] {
+  const order = [...windows]
+    .sort((a, b) => (a.id === topId ? 1 : b.id === topId ? -1 : a.zIndex - b.zIndex))
+    .map((w) => w.id);
+  return windows.map((w) => ({ ...w, zIndex: BASE_Z + 1 + order.indexOf(w.id) }));
+}
+
+/** Id of the front-most visible window */
+function topWindowId(windows: WindowState[]): string | null {
+  return windows
+    .filter((w) => !w.isMinimized)
+    .reduce<WindowState | null>((top, w) => (!top || w.zIndex > top.zIndex ? w : top), null)?.id ?? null;
+}
+
 export const useWindowStore = create<WindowStore>()(
   persist(
     (set, get) => ({
       windows: [],
       activeWindowId: null,
-      baseZIndex: 10,
       isMissionControlActive: false,
 
       openWindow: (appId, title, options) => {
-        const { windows, baseZIndex } = get();
+        const { windows } = get();
         const existingWindow = windows.find((w) => w.appId === appId);
 
         if (existingWindow) {
@@ -45,8 +63,7 @@ export const useWindowStore = create<WindowStore>()(
         }
 
         const offset = (windows.length % 10) * 30; // Cascading offset
-        const maxZ = windows.length > 0 ? Math.max(...windows.map((w) => w.zIndex)) : baseZIndex;
-        const newId = Math.random().toString(36).substring(7);
+        const newId = appId; // one window per app
         const newWindow: WindowState = {
           id: newId,
           appId,
@@ -54,23 +71,27 @@ export const useWindowStore = create<WindowStore>()(
           isOpen: true,
           isMinimized: false,
           isMaximized: false,
-          zIndex: maxZ + 1,
+          zIndex: Number.MAX_SAFE_INTEGER, // restacked below
           position: options?.position || { x: 100 + offset, y: 100 + offset },
           size: options?.size || { width: 700, height: 500 },
           ...options,
         };
 
         set((state) => ({
-          windows: [...state.windows, newWindow],
+          windows: restack([...state.windows, newWindow], newId),
           activeWindowId: newId,
+          isMissionControlActive: false,
         }));
       },
 
       closeWindow: (id) => {
-        set((state) => ({
-          windows: state.windows.filter((w) => w.id !== id),
-          activeWindowId: state.activeWindowId === id ? null : state.activeWindowId,
-        }));
+        set((state) => {
+          const windows = state.windows.filter((w) => w.id !== id);
+          return {
+            windows,
+            activeWindowId: state.activeWindowId === id ? topWindowId(windows) : state.activeWindowId,
+          };
+        });
       },
 
       closeAllWindows: () => {
@@ -78,25 +99,23 @@ export const useWindowStore = create<WindowStore>()(
       },
 
       focusWindow: (id) => {
-        const { windows, baseZIndex } = get();
-        const maxZ = Math.max(...windows.map((w) => w.zIndex), baseZIndex);
-        
         set((state) => ({
           activeWindowId: id,
           isMissionControlActive: false, // Exit mission control on focus
-          windows: state.windows.map((w) =>
-            w.id === id ? { ...w, zIndex: maxZ + 1 } : w
-          ),
+          windows: restack(state.windows, id),
         }));
       },
 
       minimizeWindow: (id) => {
-        set((state) => ({
-          windows: state.windows.map((w) =>
+        set((state) => {
+          const windows = state.windows.map((w) =>
             w.id === id ? { ...w, isMinimized: !w.isMinimized } : w
-          ),
-          activeWindowId: state.activeWindowId === id ? null : state.activeWindowId,
-        }));
+          );
+          return {
+            windows,
+            activeWindowId: state.activeWindowId === id ? topWindowId(windows) : state.activeWindowId,
+          };
+        });
       },
 
       minimizeAllWindows: () => {
@@ -140,6 +159,10 @@ export const useWindowStore = create<WindowStore>()(
     {
       name: 'abhas-os-windows',
       partialize: (state) => ({ windows: state.windows }), // Only persist window list and positions
+      merge: (persisted, current) => {
+        const windows = restack((persisted as Partial<WindowStore> | undefined)?.windows ?? []);
+        return { ...current, windows, activeWindowId: topWindowId(windows) };
+      },
     }
   )
 );

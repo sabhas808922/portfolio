@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
 import { desktopIcons } from "@/config/portfolio";
 import { useDesktopStore } from "@/store/useDesktopStore";
 import {
@@ -9,90 +8,47 @@ import {
   cellToPixel, pixelToCell,
   getDefaultCell, findNearestFreeCell,
 } from "@/lib/grid";
+import { useViewport } from "@/hooks/useViewport";
 import DesktopIcon from "./DesktopIcon";
 
 export default function DesktopGrid() {
   const { iconPositions, isDraggingIcon, setIconPosition, setIsDraggingIcon } = useDesktopStore();
 
-  // Compute grid dimensions reactively from window size
-  const [maxCols, setMaxCols] = useState(8);
-  const [maxRows, setMaxRows] = useState(6);
+  const { width, height } = useViewport();
+  const maxCols = getMaxCols(width);
+  const maxRows = getMaxRows(height);
 
-  useEffect(() => {
-    const update = () => {
-      setMaxCols(getMaxCols(window.innerWidth));
-      setMaxRows(getMaxRows(window.innerHeight));
-    };
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
+  // Resolve a unique cell per icon: user-placed icons first, then defaults fill the gaps.
+  const resolvedPositions: Record<string, { col: number; row: number }> = {};
+  const taken = new Set<string>();
+  const place = (id: string, target: { col: number; row: number }) => {
+    const cell = findNearestFreeCell(target.col, target.row, taken, maxCols, maxRows);
+    resolvedPositions[id] = cell;
+    taken.add(`${cell.col},${cell.row}`);
+  };
+  const isStored = (id: string) => {
+    const pos = iconPositions[id];
+    return !!pos && pos.col < maxCols && pos.row < maxRows;
+  };
+  desktopIcons.forEach((app) => {
+    if (isStored(app.id)) place(app.id, iconPositions[app.id]);
+  });
+  desktopIcons.forEach((app, index) => {
+    if (!isStored(app.id)) place(app.id, getDefaultCell(index, maxRows));
+  });
 
-  /**
-   * Build the "occupied" set from currently stored positions, excluding the
-   * icon being dragged so it can freely move into its old cell.
-   */
-  const buildOccupied = useCallback(
-    (excludeId: string) => {
-      const occupied = new Set<string>();
-      desktopIcons.forEach((app) => {
-        if (app.id === excludeId) return;
-        const pos = iconPositions[app.id];
-        if (pos) occupied.add(`${pos.col},${pos.row}`);
-      });
-      return occupied;
-    },
-    [iconPositions]
-  );
-
-  /**
-   * Called by DesktopIcon when the user releases a drag.
-   * @param id       - icon id being moved
-   * @param baseX    - icon's absolute x before drag started
-   * @param baseY    - icon's absolute y before drag started
-   * @param offsetX  - info.offset.x from Framer Motion (drag delta)
-   * @param offsetY  - info.offset.y from Framer Motion (drag delta)
-   */
-  const handleSnap = useCallback(
-    (id: string, baseX: number, baseY: number, offsetX: number, offsetY: number) => {
-      setIsDraggingIcon(false);
-
-      const targetX = baseX + offsetX;
-      const targetY = baseY + offsetY;
-      const { col: rawCol, row: rawRow } = pixelToCell(targetX, targetY, maxCols, maxRows);
-
-      const occupied = buildOccupied(id);
-      const { col, row } = findNearestFreeCell(rawCol, rawRow, occupied, maxCols, maxRows);
-
-      setIconPosition(id, col, row);
-    },
-    [maxCols, maxRows, buildOccupied, setIconPosition, setIsDraggingIcon]
-  );
-
-  /**
-   * Resolve the position for each icon:
-   * - Use stored position if valid (within current grid bounds)
-   * - Otherwise compute default column-first position, skipping cells taken by others
-   */
-  const resolvedPositions = (() => {
-    const result: Record<string, { col: number; row: number }> = {};
-    const occupied = new Set<string>();
-
-    desktopIcons.forEach((app, index) => {
-      const stored = iconPositions[app.id];
-      if (stored && stored.col < maxCols && stored.row < maxRows) {
-        result[app.id] = stored;
-        occupied.add(`${stored.col},${stored.row}`);
-      } else {
-        // Auto-assign default — skip already-taken cells
-        const defaultPos = getDefaultCell(index, maxRows);
-        const safe = findNearestFreeCell(defaultPos.col, defaultPos.row, occupied, maxCols, maxRows);
-        result[app.id] = safe;
-        occupied.add(`${safe.col},${safe.row}`);
-      }
-    });
-    return result;
-  })();
+  /** Snap a dropped icon to the nearest cell not used by another icon. */
+  const handleSnap = (id: string, x: number, y: number) => {
+    setIsDraggingIcon(false);
+    const target = pixelToCell(x, y, maxCols, maxRows);
+    const occupied = new Set(
+      Object.entries(resolvedPositions)
+        .filter(([otherId]) => otherId !== id)
+        .map(([, p]) => `${p.col},${p.row}`)
+    );
+    const { col, row } = findNearestFreeCell(target.col, target.row, occupied, maxCols, maxRows);
+    setIconPosition(id, col, row);
+  };
 
   return (
     <div className="absolute inset-0 pointer-events-none overflow-hidden">
@@ -127,7 +83,7 @@ export default function DesktopGrid() {
             <DesktopIcon
               app={app}
               onDragStart={() => setIsDraggingIcon(true)}
-              onSnap={(ox, oy) => handleSnap(app.id, x, y, ox, oy)}
+              onSnap={(ox, oy) => handleSnap(app.id, x + ox, y + oy)}
             />
           </div>
         );
